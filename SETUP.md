@@ -62,6 +62,29 @@ CI のテストは、Xcode に `-parallel-testing-enabled NO` を渡して直列
 
 checkout では、テスト用の音声ファイルなど Git LFS で管理するファイルも取得します。独自のランナーを指定する場合は `git-lfs` をインストールしてください。[actions/checkout の LFS 設定](https://github.com/actions/checkout#usage)
 
+### Firebase の設定ファイルを配置する
+
+Firebase を使うアプリでは、`ios-ci` の **Settings → Environments** でアプリ用の Environment を作成します。その **Environment secrets** に `GOOGLE_SERVICE_INFO_PLIST` を追加し、Firebase Console からダウンロードした `GoogleService-Info.plist` の全文を登録します。アプリごとに Environment を分けると、同じシークレット名を使えます。[GitHub Environments の設定](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments) · [Firebase の設定ファイルをダウンロードする手順](https://firebase.google.com/docs/ios/setup#add-config-file)
+
+Environment の作成後は、GitHub CLI でも登録できます。次の例の `firebase-example-ios` を作成した Environment 名に、`/path/to/GoogleService-Info.plist` を手元のファイルパスに置き換えます。
+
+```sh
+gh secret set GOOGLE_SERVICE_INFO_PLIST --repo hayabusabusa/ios-ci --env firebase-example-ios < /path/to/GoogleService-Info.plist
+```
+
+`IOS_CI_PROJECTS` の対象アプリの項目に `firebase` を追加します。`environment` には作成した Environment 名を、`plist_path` にはアプリ内での配置先を指定します。
+
+```json
+{
+  "firebase": {
+    "environment": "firebase-example-ios",
+    "plist_path": "App/Resources/GoogleService-Info.plist"
+  }
+}
+```
+
+`plist_path` は、Xcode のターゲットがファイルを参照するアプリルートからの相対パスです。配置先のディレクトリは checkout に含めてください。CI は checkout 後に plist を配置してからビルドまたはテストを開始します。Firebase を使わないアプリは `firebase` を省略します。その場合は共通の `ios-ci` Environment が使われ、Firebase のシークレットの登録は不要です。CI の実行では Deployment を作成しません。[Deployment を作成せずに Environment を使う方法](https://docs.github.com/en/actions/how-tos/write-workflows/choose-what-workflows-do/deploy-to-environment#using-an-environment-in-a-workflow)
+
 ### テスト対象を指定する
 
 `ios-ci` の Actions variable `IOS_CI_PROJECTS` で、ビルドに使う Scheme を `scheme` に指定します。テストで別の Scheme を使う場合は `test_scheme` を追加します。`operation: test` では `scheme` でアプリをビルドしてから `test_scheme` でテストします。`test_scheme` を省略するか `scheme` と同じ名前を指定した場合は、その Scheme でビルドとテストをまとめて実行します。

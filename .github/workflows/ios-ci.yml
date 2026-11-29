@@ -97,6 +97,20 @@ jobs:
             exit 1
           fi
 
+          if ! jq -e '
+            .firebase | . == null or (
+              type == "object"
+              and (.environment | type == "string" and length <= 255
+                and test("[^[:space:]]") and (test("[[:cntrl:]]") | not))
+              and (.plist_path | type == "string" and (test("[[:cntrl:]]") | not)
+                and (split("/") | last == "GoogleService-Info.plist"
+                  and all(.[]; . != "" and . != "." and . != "..")))
+            )
+          ' <<< "$project" > /dev/null; then
+            echo 'Set firebase.environment to a GitHub Environment name and firebase.plist_path to a relative GoogleService-Info.plist path' >&2
+            exit 1
+          fi
+
           printf 'owner=%s\nrepository=%s\nproject=%s\n' \
             "${APP_REPOSITORY%/*}" "${APP_REPOSITORY#*/}" "$project" >> "$GITHUB_OUTPUT"
 
@@ -132,6 +146,9 @@ jobs:
     needs: prepare
     name: iOS build and test
     runs-on: ${{ fromJSON(needs.prepare.outputs.project).runner || 'macos-26' }}
+    environment:
+      name: ${{ fromJSON(needs.prepare.outputs.project).firebase.environment || 'ios-ci' }}
+      deployment: false
     timeout-minutes: 45
     steps:
       - name: Create read-only app token
@@ -153,6 +170,45 @@ jobs:
           lfs: true
           persist-credentials: false
           path: app
+
+      - name: Install Firebase configuration
+        if: fromJSON(needs.prepare.outputs.project).firebase != null
+        working-directory: app
+        shell: bash
+        env:
+          PLIST_PATH: ${{ fromJSON(needs.prepare.outputs.project).firebase.plist_path }}
+          FIREBASE_PLIST: ${{ secrets.GOOGLE_SERVICE_INFO_PLIST }}
+        run: |
+          if [[ -z "$FIREBASE_PLIST" ]]; then
+            echo 'Register GOOGLE_SERVICE_INFO_PLIST in the selected ios-ci Environment' >&2
+            exit 1
+          fi
+
+          app_root=$(pwd -P)
+          if ! cd -P -- "$(dirname "./$PLIST_PATH")" 2>/dev/null; then
+            echo 'The Firebase plist directory must exist in the app checkout' >&2
+            exit 1
+          fi
+          case "$PWD" in
+            "$app_root"|"$app_root"/*) ;;
+            *) echo 'The Firebase plist directory must be inside the app checkout' >&2; exit 1 ;;
+          esac
+
+          plist=GoogleService-Info.plist
+          if [[ -L "$plist" || ( -e "$plist" && ! -f "$plist" ) ]]; then
+            echo 'The Firebase plist path must point to a regular file or be absent' >&2
+            exit 1
+          fi
+
+          temp_plist=$(mktemp ./.firebase-plist.XXXXXX)
+          trap 'rm -f -- "$temp_plist"' EXIT
+          printf '%s' "$FIREBASE_PLIST" > "$temp_plist"
+          unset FIREBASE_PLIST
+          if ! plutil -type GOOGLE_APP_ID -expect string "$temp_plist" >/dev/null 2>&1; then
+            echo 'The Firebase secret must contain the GoogleService-Info.plist contents' >&2
+            exit 1
+          fi
+          mv -f -- "$temp_plist" "$plist"
 
       - name: Run fastlane build or test
         working-directory: app
